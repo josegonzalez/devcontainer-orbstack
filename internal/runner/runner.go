@@ -21,6 +21,7 @@ import (
 	"github.com/josegonzalez/devcontainer-orbstack/internal/orb"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/shims"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/state"
+	"github.com/josegonzalez/devcontainer-orbstack/internal/version"
 )
 
 // Runner holds what every command needs.
@@ -574,20 +575,27 @@ func (r *Runner) InstallExtension(ctx context.Context, editorFlag string) error 
 	if err != nil {
 		return err
 	}
-	vsix, err := extension.VSIX()
+	// A released CLI stamps the extension with its own version; dev builds
+	// keep package.json's.
+	release := version.Version
+	if release == "dev" {
+		release = ""
+	}
+	v := extension.Version(release)
+	vsix, err := extension.VSIX(release)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(r.Root, 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(r.Root, fmt.Sprintf("%s-%s.vsix", m.Name, m.Version))
+	path := filepath.Join(r.Root, fmt.Sprintf("%s-%s.vsix", m.Name, v))
 	if err := os.WriteFile(path, vsix, 0o644); err != nil {
 		return err
 	}
 	var errs []error
 	for _, name := range targets {
-		r.logf("Installing %s %s into %s", m.ID(), m.Version, name)
+		r.logf("Installing %s %s into %s", m.ID(), v, name)
 		cmd := exec.CommandContext(ctx, name, "--install-extension", path, "--force")
 		cmd.Stdout = r.Stdout
 		cmd.Stderr = r.Stderr
