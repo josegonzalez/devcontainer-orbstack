@@ -11,9 +11,13 @@ OrbStack mounts your macOS home directory at the same path inside every machine,
 
 ## Install
 
+Download the archive for your Mac (`darwin_arm64` or `darwin_amd64`) from the [releases page](https://github.com/josegonzalez/devcontainer-orbstack/releases), or build from source:
+
 ```shell
 go install github.com/josegonzalez/devcontainer-orbstack@latest
 ```
+
+Each release also attaches the editor extension as `devcontainer-orbstack-<version>.vsix`. `devcontainer-orbstack install-extension` installs the same extension from the binary, so you only need the `.vsix` to install it without the CLI, for example `cursor --install-extension devcontainer-orbstack-<version>.vsix`.
 
 ## Usage
 
@@ -174,3 +178,13 @@ Connecting to `<machine>.orb.local` over SSH (for example `git push` to a server
 ### Files
 
 The repo is shared, not copied. Files created by root in the machine show up as owned by your macOS user.
+
+## Releasing
+
+Releases are cut from `main` by the Release workflow: Actions → Release → Run workflow, choosing a patch, minor or major bump. It runs the tests, tags the tested commit with the next version, builds the macOS archives and the `.vsix` with GoReleaser, and attests them. Release notes are grouped by pull request label, which the pr-labels workflow sets from each pull request title's semantic prefix.
+
+To try the build locally without publishing:
+
+```shell
+go run github.com/goreleaser/goreleaser/v2@v2.20.3 release --snapshot --clean
+```

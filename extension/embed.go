@@ -72,11 +72,41 @@ func vsixManifest(m Manifest) string {
 `, e(m.Name), e(m.Version), e(m.Publisher), e(m.DisplayName), e(m.Description), e(m.Engines.VSCode))
 }
 
-// VSIX returns the packaged extension.
-func VSIX() ([]byte, error) {
+// Version returns override if set, otherwise package.json's version.
+func Version(override string) string {
+	if override != "" {
+		return override
+	}
+	m, err := ReadManifest()
+	if err != nil {
+		return ""
+	}
+	return m.Version
+}
+
+// stampVersion returns package.json with its version replaced.
+func stampVersion(raw []byte, version string) ([]byte, error) {
+	var pkg map[string]any
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return nil, err
+	}
+	pkg["version"] = version
+	out, err := json.MarshalIndent(pkg, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// VSIX returns the packaged extension. A non-empty version replaces
+// package.json's version in both the manifest and the packaged package.json.
+func VSIX(version string) ([]byte, error) {
 	m, err := ReadManifest()
 	if err != nil {
 		return nil, err
+	}
+	if version != "" {
+		m.Version = version
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -101,6 +131,11 @@ func VSIX() ([]byte, error) {
 		body, err := files.ReadFile(p)
 		if err != nil {
 			return err
+		}
+		if p == "package.json" && version != "" {
+			if body, err = stampVersion(body, version); err != nil {
+				return err
+			}
 		}
 		return add("extension/"+p, body)
 	})

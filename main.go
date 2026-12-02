@@ -12,7 +12,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/josegonzalez/devcontainer-orbstack/extension"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/runner"
+	"github.com/josegonzalez/devcontainer-orbstack/internal/version"
 )
 
 const usage = `Usage: devcontainer-orbstack <command> [flags]
@@ -29,6 +31,7 @@ Commands:
                       default: every one found)
   shell-hook          Write the zsh hook and print the line to source it
                       (--install adds it to ~/.zshenv and ~/.zprofile)
+  version             Print the version
 
 Flags (all commands except shell-hook):
   --workspace DIR     Workspace folder (default: current directory)
@@ -58,7 +61,14 @@ func run(ctx context.Context, args []string) error {
 		fmt.Print(usage)
 		return nil
 	}
+	if args[0] == "version" || args[0] == "--version" {
+		fmt.Println(version.String())
+		return nil
+	}
 	cmd, rest := args[0], args[1:]
+	if cmd == "extension-vsix" {
+		return writeVSIX(rest)
+	}
 	r, err := runner.New()
 	if err != nil {
 		return err
@@ -115,4 +125,23 @@ func run(ctx context.Context, args []string) error {
 	default:
 		return r.Rebuild(ctx, ws, *noCache)
 	}
+}
+
+// writeVSIX implements the hidden extension-vsix command, which the release
+// build uses to attach the editor extension to each release.
+func writeVSIX(args []string) error {
+	fs := flag.NewFlagSet("extension-vsix", flag.ContinueOnError)
+	output := fs.String("output", "", "path to write the .vsix to")
+	ver := fs.String("version", "", "version to stamp into the extension")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *output == "" {
+		return errors.New("extension-vsix: --output is required")
+	}
+	raw, err := extension.VSIX(*ver)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(*output, raw, 0o644)
 }
