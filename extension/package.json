@@ -1,0 +1,50 @@
+{
+  "name": "devcontainer-orbstack",
+  "displayName": "devcontainer-orbstack",
+  "description": "Runs language servers, terminals and tasks through devcontainer-orbstack's OrbStack machine shims when you open a set-up repo normally.",
+  "version": "0.3.0",
+  "publisher": "josegonzalez",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/josegonzalez/devcontainer-orbstack"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "*"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "terminal": {
+      "profiles": [
+        {
+          "id": "devcontainerOrbstack.machine",
+          "title": "OrbStack machine",
+          "icon": "vm"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "devcontainerOrbstack.useMachineTerminal",
+        "title": "devcontainer-orbstack: Open terminals in the OrbStack machine by default"
+      },
+      {
+        "command": "devcontainerOrbstack.up",
+        "title": "devcontainer-orbstack: Start machine"
+      },
+      {
+        "command": "devcontainerOrbstack.shell",
+        "title": "devcontainer-orbstack: Open shell in machine"
+      }
+    ]
+  }
+}
