@@ -101,3 +101,34 @@ func TestWriteReplacesOldShims(t *testing.T) {
 		t.Error("new shim missing")
 	}
 }
+
+func TestIsolatedShimNeedsSharedFolder(t *testing.T) {
+	fake := fakeOrb(t)
+	bin := filepath.Join(t.TempDir(), "bin")
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(bin, Target{Machine: "m", Folders: []string{shared}}, []string{"make"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string) (string, error) {
+		cmd := exec.Command(filepath.Join(bin, "make"))
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + fake + ":/usr/bin:/bin"}
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	if out, err := run(shared); err != nil || !strings.Contains(out, "["+shared+"]") {
+		t.Errorf("in a shared folder: %v\n%s", err, out)
+	}
+	// A folder that only starts with the same text isn't shared.
+	for _, dir := range []string{t.TempDir(), shared + "-other"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(dir); err == nil || out != "" {
+			t.Errorf("in %s the command must not reach orb, which would run it in /: %v\n%s", dir, err, out)
+		}
+	}
+}

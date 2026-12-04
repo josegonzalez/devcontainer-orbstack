@@ -2,6 +2,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/josegonzalez/devcontainer-orbstack/internal/envfile"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/features"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/hook"
+	"github.com/josegonzalez/devcontainer-orbstack/internal/isolation"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/orb"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/shims"
 	"github.com/josegonzalez/devcontainer-orbstack/internal/state"
@@ -32,6 +34,8 @@ type Runner struct {
 	Stdin   io.Reader
 	Stdout  io.Writer
 	Stderr  io.Writer
+	// Confirm asks a yes/no question, or returns errNoTerminal.
+	Confirm func(ctx context.Context, prompt string) (bool, error)
 }
 
 // New returns a runner using the real orb CLI and OCI registries.
@@ -47,6 +51,7 @@ func New() (*Runner, error) {
 		Stdin:   os.Stdin,
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
+		Confirm: confirmOnTerminal,
 	}, nil
 }
 
@@ -56,6 +61,11 @@ type Workspace struct {
 	Config  *config.Config
 	Machine string
 	Dir     state.Dir
+	// IsolatedFlag is --isolated, or nil if it wasn't passed.
+	IsolatedFlag *bool
+	// Isolated and Mounts are set by prepare.
+	Isolated bool
+	Mounts   []isolation.Mount
 }
 
 // Load finds and parses the config for a workspace directory.
@@ -88,6 +98,9 @@ func (r *Runner) logf(format string, args ...any) {
 
 // Up creates or starts the machine and runs the lifecycle hooks.
 func (r *Runner) Up(ctx context.Context, ws *Workspace) error {
+	if err := r.prepare(ctx, ws, false); err != nil {
+		return err
+	}
 	cfg := ws.Config
 	if !cfg.InitializeCommand.IsEmpty() {
 		r.logf("Running initializeCommand on macOS")
@@ -105,6 +118,10 @@ func (r *Runner) Up(ctx context.Context, ws *Workspace) error {
 	hash, err := state.Hash(cfg)
 	if err != nil {
 		return err
+	}
+	if ws.Isolated {
+		// A base clone must never be reused in the other mode.
+		hash += "-isolated"
 	}
 
 	info, err := r.Orb.Info(ctx, ws.Machine)
@@ -177,6 +194,15 @@ func (r *Runner) createOrClone(ctx context.Context, ws *Workspace, st *state.Sta
 		if err := r.Orb.Clone(ctx, base, ws.Machine); err != nil {
 			return err
 		}
+		if i := ws.isolationSettings(); i != nil {
+			// Mounts can resolve differently than when the base was built.
+			if err := r.Orb.SetIsolation(ctx, ws.Machine, *i); err != nil {
+				return err
+			}
+		}
+		if err := r.checkIsolated(ctx, ws); err != nil {
+			return err
+		}
 		if err := r.startAndWait(ctx, ws.Machine); err != nil {
 			return err
 		}
@@ -191,7 +217,11 @@ func (r *Runner) createOrClone(ctx context.Context, ws *Workspace, st *state.Sta
 		r.logf("Creating %s (%s)", ws.Machine, o.Distro)
 		if err := r.Orb.Create(ctx, ws.Machine, orb.CreateOptions{
 			Distro: o.Distro, Arch: o.Arch, CPUs: o.CPUs.String(), Memory: o.Memory, Disk: o.Disk,
+			Isolation: ws.isolationSettings(),
 		}); err != nil {
+			return err
+		}
+		if err := r.checkIsolated(ctx, ws); err != nil {
 			return err
 		}
 		if err := r.Orb.WaitBoot(ctx, ws.Machine); err != nil {
@@ -299,8 +329,12 @@ func (r *Runner) installFeatures(ctx context.Context, ws *Workspace, st *state.S
 		if err := os.WriteFile(filepath.Join(f.Dir, "devcontainer-features.env"), []byte(features.EnvFile(f, user)), 0o644); err != nil {
 			return err
 		}
-		if err := r.Orb.Run(ctx, ws.Machine, orb.RunOptions{User: "root", Stdout: r.Stdout, Stderr: r.Stderr},
-			"bash", "-c", features.InstallScript, "install-feature", f.Dir); err != nil {
+		var archive bytes.Buffer
+		if err := features.Tar(f.Dir, &archive); err != nil {
+			return fmt.Errorf("feature %s: %w", f.Ref, err)
+		}
+		if err := r.Orb.Run(ctx, ws.Machine, orb.RunOptions{User: "root", Stdin: &archive, Stdout: r.Stdout, Stderr: r.Stderr},
+			"bash", "-c", features.InstallScript); err != nil {
 			return fmt.Errorf("feature %s: %w", f.Ref, err)
 		}
 		if len(f.Metadata.ContainerEnv) > 0 {
@@ -413,7 +447,15 @@ func (r *Runner) Generate(ctx context.Context, ws *Workspace, st *state.State) e
 		return fmt.Errorf("scanning for shims: %w", err)
 	}
 	names := shims.Select(strings.Split(out, "\n"), cfg.Customizations.Orbstack.Shims, cfg.Customizations.Orbstack.NoShims)
-	target := shims.Target{Machine: ws.Machine, User: cfg.RemoteUser, ForwardEnv: cfg.Customizations.Orbstack.ForwardEnv}
+	if ws.Isolated {
+		if names, err = r.approveShims(ctx, ws, names); err != nil {
+			return err
+		}
+	}
+	target := shims.Target{
+		Machine: ws.Machine, User: cfg.RemoteUser, ForwardEnv: cfg.Customizations.Orbstack.ForwardEnv,
+		Folders: ws.visibleFolders(),
+	}
 	if err := shims.Write(ws.Dir.BinDir(), target, names); err != nil {
 		return err
 	}
@@ -443,6 +485,9 @@ func (r *Runner) Generate(ctx context.Context, ws *Workspace, st *state.State) e
 // Exec runs a command (or an interactive login shell) in the machine from
 // the current directory if it is inside the workspace.
 func (r *Runner) Exec(ctx context.Context, ws *Workspace, args []string) error {
+	if err := r.prepare(ctx, ws, false); err != nil {
+		return err
+	}
 	cwd, _ := os.Getwd()
 	workdir := ws.Path
 	if cwd == ws.Path || strings.HasPrefix(cwd, ws.Path+"/") {
@@ -522,23 +567,43 @@ func (r *Runner) Down(ctx context.Context, ws *Workspace, purge bool) error {
 // Rebuild deletes the machine and runs Up. Without noCache it clones from the
 // base when the config hash still matches.
 func (r *Runner) Rebuild(ctx context.Context, ws *Workspace, noCache bool) error {
+	if err := r.prepare(ctx, ws, true); err != nil {
+		return err
+	}
 	if err := r.Down(ctx, ws, noCache); err != nil {
 		return err
 	}
 	return r.Up(ctx, ws)
 }
 
-// Open runs Up and postAttachCommand, then launches the editor.
-func (r *Runner) Open(ctx context.Context, ws *Workspace, editorFlag string) error {
+// Open runs Up and postAttachCommand, then launches the editor. With remote,
+// the editor connects to the machine over SSH.
+func (r *Runner) Open(ctx context.Context, ws *Workspace, editorFlag string, remote bool) error {
 	name, err := editor.Choose(editorFlag, ws.Config.Customizations.Orbstack.Editor, exec.LookPath)
 	if err != nil {
 		return err
+	}
+	var remoteArgs []string
+	if remote {
+		if remoteArgs, err = editor.RemoteArgs(name, ws.Machine, ws.Config.RemoteUser, ws.Path); err != nil {
+			return err
+		}
 	}
 	if err := r.Up(ctx, ws); err != nil {
 		return err
 	}
 	if err := r.runHook(ctx, ws, "postAttachCommand", ws.Config.PostAttachCommand); err != nil {
 		return err
+	}
+	if remote {
+		if exts := ws.Config.Customizations.VSCode.Extensions; len(exts) > 0 {
+			r.logf("Install these extensions in the remote window if you need them: %s", strings.Join(exts, ", "))
+		}
+		r.logf("Opening %s over SSH", name)
+		return editor.LaunchRemote(ctx, name, remoteArgs, r.Stdout, r.Stderr)
+	}
+	if ws.Isolated {
+		r.logf("%s is isolated, but editor extensions still run on macOS; use `devcontainer-orbstack open --remote` to run them in the machine", ws.Machine)
 	}
 	r.logf("Opening %s", name)
 	return editor.Launch(ctx, editor.LaunchInput{

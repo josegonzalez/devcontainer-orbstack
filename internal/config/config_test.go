@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,5 +109,41 @@ func TestFindOrder(t *testing.T) {
 	}
 	if got, _ := Find(ws, ".devcontainer/devcontainer.json"); got != plain {
 		t.Errorf("explicit Find = %s", got)
+	}
+}
+
+func TestCommandRoundTrip(t *testing.T) {
+	for _, want := range []string{`"make deps"`, `["ln","-s","a b"]`, `{"z":"echo 1","a":["echo","2"]}`} {
+		var c Command
+		if err := json.Unmarshal([]byte(want), &c); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := json.Marshal(c); err != nil || string(got) != want {
+			t.Errorf("round trip = %s, %v; want %s", got, err, want)
+		}
+	}
+}
+
+func TestLocalEnvNames(t *testing.T) {
+	cfg, err := Parse("/ws", "/ws/c.json", []byte(`{
+	  "remoteEnv": {"A": "${localEnv:TWO}"},
+	  "postCreateCommand": "echo ${localEnv:ONE:default} ${localEnv:TWO}",
+	  "customizations": {"orbstack": {"distro": "ubuntu", "mounts": ["${localEnv:ONE}/x"]}}}`),
+		env(map[string]string{"ONE": "/one"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.LocalEnv, ","); got != "ONE,TWO" {
+		t.Errorf("LocalEnv = %s", got)
+	}
+	if got := cfg.Customizations.Orbstack.Mounts[0]; got != "/one/x" {
+		t.Errorf("mount = %s", got)
+	}
+}
+
+func TestParseRejectsFlagAsDistro(t *testing.T) {
+	_, err := Parse("/ws", "/ws/c.json", []byte(`{"customizations": {"orbstack": {"distro": "--user-data=x"}}}`), env(nil))
+	if err == nil {
+		t.Error("a distro that looks like a flag should be rejected")
 	}
 }

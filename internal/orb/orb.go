@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -33,6 +34,7 @@ type Info struct {
 		State  string `json:"state"`
 		Config struct {
 			DefaultUsername string `json:"default_username"`
+			Isolated        bool   `json:"isolated"`
 		} `json:"config"`
 	} `json:"record"`
 	IP4 string `json:"ip4"`
@@ -40,6 +42,9 @@ type Info struct {
 
 // Running reports whether the machine is running.
 func (i *Info) Running() bool { return i.Record.State == "running" }
+
+// Isolated reports whether the machine is isolated from macOS.
+func (i *Info) Isolated() bool { return i.Record.Config.Isolated }
 
 // Info returns machine details. It returns (nil, nil) if the machine doesn't
 // exist.
@@ -68,6 +73,17 @@ type CreateOptions struct {
 	CPUs   string
 	Memory string
 	Disk   string
+	// Isolation is nil for a normal machine.
+	Isolation *Isolation
+}
+
+// Isolation holds an isolated machine's settings.
+type Isolation struct {
+	// Mounts are SOURCE:DEST. Without DEST, orb mounts the folder under
+	// /mnt/mac rather than at its macOS path.
+	Mounts          []string
+	BlockNetwork    bool
+	ForwardSSHAgent bool
 }
 
 // CreateArgs returns the arguments for `orb create`.
@@ -84,6 +100,18 @@ func CreateArgs(name string, o CreateOptions) []string {
 	}
 	if o.Disk != "" {
 		args = append(args, "--disk", o.Disk)
+	}
+	if i := o.Isolation; i != nil {
+		args = append(args, "--isolated")
+		if i.BlockNetwork {
+			args = append(args, "--isolate-network")
+		}
+		if i.ForwardSSHAgent {
+			args = append(args, "--forward-ssh-agent")
+		}
+		for _, m := range i.Mounts {
+			args = append(args, "--mount", m)
+		}
 	}
 	return append(args, o.Distro, name)
 }
@@ -111,6 +139,21 @@ func (c *Client) Stop(ctx context.Context, name string) error {
 // ConfigSet sets an OrbStack config key.
 func (c *Client) ConfigSet(ctx context.Context, key, value string) error {
 	return c.run(ctx, "config", "set", key, value)
+}
+
+// SetIsolation applies isolation settings to a stopped machine.
+func (c *Client) SetIsolation(ctx context.Context, name string, i Isolation) error {
+	for _, kv := range [][2]string{
+		{"isolated", "true"},
+		{"isolate_network", strconv.FormatBool(i.BlockNetwork)},
+		{"forward_ssh_agent", strconv.FormatBool(i.ForwardSSHAgent)},
+		{"mounts", strings.Join(i.Mounts, ",")},
+	} {
+		if err := c.ConfigSet(ctx, "machine."+name+"."+kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Delete deletes machines without prompting.

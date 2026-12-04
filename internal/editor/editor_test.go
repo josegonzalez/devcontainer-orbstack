@@ -3,6 +3,7 @@ package editor
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -102,5 +103,24 @@ func TestChoose(t *testing.T) {
 	t.Setenv("DCO_EDITOR", "")
 	if _, err := Choose("", "", only()); err == nil {
 		t.Error("no editor found should error")
+	}
+}
+
+func TestRemoteArgs(t *testing.T) {
+	got, err := RemoteArgs("cursor", "dco-x-123456", "root", "/Users/me/my.repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "--remote ssh-remote+root@dco-x-123456@orb /Users/me/my.repo/"; strings.Join(got, " ") != want {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+	if got, _ := RemoteArgs("code", "m", "", "/r"); got[1] != "ssh-remote+m@orb" {
+		t.Errorf("default user = %q", got)
+	}
+	if _, err := RemoteArgs("zed", "m", "", "/r"); err == nil {
+		t.Error("zed should be rejected")
+	}
+	if _, err := RemoteArgs("code", "m", "-oProxyCommand=x", "/r"); err == nil {
+		t.Error("a user that could be an ssh option should be rejected")
 	}
 }
