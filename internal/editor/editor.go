@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/josegonzalez/devcontainer-orbstack/internal/shims"
@@ -133,6 +134,37 @@ func Env(binDir string) []string {
 		}
 	}
 	return append(out, "PATH="+binDir+":"+os.Getenv("PATH"), "DCO_SHIMS="+binDir)
+}
+
+// userRe keeps a user name from adding to the SSH destination.
+var userRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+
+// RemoteArgs returns the arguments that open folder in a machine over
+// Remote-SSH, through OrbStack's SSH server.
+func RemoteArgs(editor, machine, user, folder string) ([]string, error) {
+	if !IsVSCodeFamily(editor) {
+		return nil, fmt.Errorf("--remote needs a VS Code-family editor (code, cursor, windsurf, codium), not %q", editor)
+	}
+	host := machine + "@orb"
+	if user != "" {
+		if !userRe.MatchString(user) {
+			return nil, fmt.Errorf("remoteUser %q can't be used over SSH", user)
+		}
+		host = user + "@" + host
+	}
+	// The trailing slash marks a folder, even if its name has a dot.
+	return []string{"--remote", "ssh-remote+" + host, folder + "/"}, nil
+}
+
+// LaunchRemote opens the editor with arguments from RemoteArgs.
+func LaunchRemote(ctx context.Context, editor string, args []string, stdout, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, editor, args...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", editor, strings.Join(args, " "), err)
+	}
+	return nil
 }
 
 // Launch installs extensions (VS Code family only) and opens the editor.

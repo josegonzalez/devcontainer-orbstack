@@ -53,3 +53,28 @@ test('prependPath puts bin first without duplicates', () => {
   assert.strictEqual(lib.prependPath('/b', '/usr/bin:/b:/bin'), '/b:/usr/bin:/bin');
   assert.strictEqual(lib.prependPath('/b', ''), '/b');
 });
+
+test('localFolders ignores folders in a remote window', () => {
+  const folder = (scheme, fsPath) => ({ uri: { scheme, fsPath } });
+  assert.deepStrictEqual(lib.localFolders([folder('vscode-remote', '/Users/me/a'), folder('file', '/Users/me/b')]), ['/Users/me/b']);
+  assert.deepStrictEqual(lib.localFolders(undefined), []);
+});
+
+test('isIsolated reads isolation.json', () => {
+  const root = tmp();
+  assert.strictEqual(lib.isIsolated(root, '/a'), false);
+  fs.writeFileSync(path.join(root, 'isolation.json'), JSON.stringify({ '/a': { isolated: true }, '/b': { isolated: false } }));
+  assert.strictEqual(lib.isIsolated(root, '/a'), true);
+  assert.strictEqual(lib.isIsolated(root, '/b'), false);
+  assert.strictEqual(lib.isIsolated(root, '/c'), false);
+});
+
+test('editorName maps URI schemes to --editor names', () => {
+  assert.strictEqual(lib.editorName('vscode'), 'code');
+  assert.strictEqual(lib.editorName('vscodium'), 'codium');
+  assert.strictEqual(lib.editorName('other'), null);
+});
+
+test('quote makes one shell word', () => {
+  assert.strictEqual(lib.quote("/a b/it's"), "'/a b/it'\\''s'");
+});

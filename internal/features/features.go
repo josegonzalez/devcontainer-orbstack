@@ -221,15 +221,63 @@ func EnvFile(f Resolved, u RemoteUser) string {
 	return b.String()
 }
 
-// InstallScript is the bash script that runs a feature's install.sh as root.
+// InstallScript is the bash script that unpacks a feature from a tar on stdin
+// and runs its install.sh as root.
 const InstallScript = `set -e
-cd "$1"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+chmod 755 "$dir"
+tar -xf - -C "$dir"
+cd "$dir"
 set -a
 . ./devcontainer-features.env
 set +a
 chmod +x ./install.sh
-./install.sh
+./install.sh </dev/null
 `
+
+// Tar writes the files in dir as a tar archive. Features are sent to the
+// machine this way because an isolated machine can't see the cache directory.
+func Tar(dir string, w io.Writer) error {
+	tw := tar.NewWriter(w)
+	if err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." || (!d.IsDir() && !d.Type().IsRegular()) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		hdr := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(info.Mode().Perm()), ModTime: info.ModTime()}
+		if d.IsDir() {
+			hdr.Typeflag = tar.TypeDir
+			hdr.Name += "/"
+			return tw.WriteHeader(hdr)
+		}
+		hdr.Typeflag = tar.TypeReg
+		hdr.Size = info.Size()
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(tw, f)
+		return err
+	}); err != nil {
+		return err
+	}
+	return tw.Close()
+}
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

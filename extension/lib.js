@@ -67,4 +67,45 @@ function prependPath(bin, current) {
   return [bin, ...rest].join(path.delimiter);
 }
 
-module.exports = { CONFIG, cacheRoot, readIndex, findMachine, findUnsetFolder, prependPath };
+/**
+ * Returns the paths of folders on this Mac. A Remote-SSH window's folders have
+ * the same paths but live in the machine, where the shims don't exist.
+ */
+function localFolders(workspaceFolders) {
+  return (workspaceFolders || []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath);
+}
+
+/** Reports whether a workspace's machine is isolated from macOS. */
+function isIsolated(root, workspace) {
+  try {
+    const store = JSON.parse(fs.readFileSync(path.join(root, 'isolation.json'), 'utf8'));
+    return Boolean(store[workspace] && store[workspace].isolated);
+  } catch (_) {
+    return false;
+  }
+}
+
+const EDITORS = { vscode: 'code', 'vscode-insiders': 'code', cursor: 'cursor', windsurf: 'windsurf', vscodium: 'codium' };
+
+/** Returns the devcontainer-orbstack --editor name for an editor's URI scheme. */
+function editorName(uriScheme) {
+  return EDITORS[uriScheme] || null;
+}
+
+/** Quotes s as a shell word. */
+function quote(s) {
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+module.exports = {
+  CONFIG,
+  cacheRoot,
+  readIndex,
+  findMachine,
+  findUnsetFolder,
+  prependPath,
+  localFolders,
+  isIsolated,
+  editorName,
+  quote,
+};

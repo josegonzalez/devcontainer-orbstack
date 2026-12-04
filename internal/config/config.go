@@ -40,7 +40,21 @@ type Orbstack struct {
 	ForwardEnv []string          `json:"forwardEnv"`
 	Tasks      []json.RawMessage `json:"tasks"`
 	Editor     string            `json:"editor"`
+
+	// Isolated asks for a machine that only sees the repo and Mounts. It's nil
+	// when the config doesn't say.
+	Isolated *bool `json:"isolated"`
+	// IsolateNetwork blocks other machines and containers. Default: true.
+	IsolateNetwork *bool `json:"isolateNetwork"`
+	// ForwardSSHAgent makes the macOS SSH agent available.
+	ForwardSSHAgent bool `json:"forwardSSHAgent"`
+	// Mounts are extra folders to share, as SOURCE[:DEST].
+	Mounts []string `json:"mounts"`
 }
+
+// BlocksNetwork reports whether an isolated machine is cut off from other
+// machines and containers.
+func (o Orbstack) BlocksNetwork() bool { return o.IsolateNetwork == nil || *o.IsolateNetwork }
 
 // VSCode holds customizations.vscode.
 type VSCode struct {
@@ -69,6 +83,11 @@ type Config struct {
 	Features []Feature `json:"-"`
 	// Warnings collected while loading.
 	Warnings []string `json:"-"`
+	// LocalEnv names the macOS variables that ${localEnv:NAME} read.
+	LocalEnv []string `json:"-"`
+	// RawInitializeCommand is initializeCommand before substitution, so it can
+	// be saved without writing macOS variable values to disk.
+	RawInitializeCommand Command `json:"-"`
 
 	Name                 string         `json:"name"`
 	ContainerEnv         OrderedEnv     `json:"containerEnv"`
@@ -197,6 +216,8 @@ func (c *Config) validate() error {
 		errs = append(errs, fmt.Errorf(
 			"%s: customizations.orbstack.distro is required (e.g. \"ubuntu:noble\"); "+
 				"put OrbStack settings in %s", c.Path, OrbstackConfig))
+	} else if strings.HasPrefix(c.Customizations.Orbstack.Distro, "-") {
+		errs = append(errs, fmt.Errorf("%s: invalid distro %q", c.Path, c.Customizations.Orbstack.Distro))
 	}
 	for _, name := range c.Customizations.Orbstack.ForwardEnv {
 		if _, ok := c.ContainerEnv.Get(name); ok {
@@ -234,7 +255,16 @@ func SubstituteLocal(s, workspace string, lookupEnv func(string) (string, bool))
 }
 
 func (c *Config) substitute(lookupEnv func(string) (string, bool)) {
-	sub := func(s string) string { return SubstituteLocal(s, c.WorkspaceFolder, lookupEnv) }
+	used := map[string]bool{}
+	lookup := func(name string) (string, bool) {
+		if !used[name] {
+			used[name] = true
+			c.LocalEnv = append(c.LocalEnv, name)
+		}
+		return lookupEnv(name)
+	}
+	sub := func(s string) string { return SubstituteLocal(s, c.WorkspaceFolder, lookup) }
+	c.RawInitializeCommand = c.InitializeCommand
 	for i := range c.ContainerEnv {
 		c.ContainerEnv[i].Value = sub(c.ContainerEnv[i].Value)
 	}
@@ -247,6 +277,10 @@ func (c *Config) substitute(lookupEnv func(string) (string, bool)) {
 	c.PostCreateCommand = c.PostCreateCommand.Map(sub)
 	c.PostStartCommand = c.PostStartCommand.Map(sub)
 	c.PostAttachCommand = c.PostAttachCommand.Map(sub)
+	for i, m := range c.Customizations.Orbstack.Mounts {
+		c.Customizations.Orbstack.Mounts[i] = sub(m)
+	}
+	sort.Strings(c.LocalEnv)
 }
 
 // ShimDirs returns the configured or default shim directories.
