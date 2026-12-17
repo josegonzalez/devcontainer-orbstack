@@ -127,7 +127,7 @@ func (d Dir) Save(s *State) error {
 	if err := os.MkdirAll(d.Path, 0o755); err != nil {
 		return err
 	}
-	return writeJSON(d.stateFile(), s)
+	return WriteJSON(d.stateFile(), s)
 }
 
 // Index maps workspace paths to machine names.
@@ -156,12 +156,12 @@ func SaveIndex(root string, idx Index) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	return writeJSON(indexFile(root), idx)
+	return WriteJSON(indexFile(root), idx)
 }
 
-// writeJSON writes indented JSON without HTML escaping, one key per line, so
+// WriteJSON writes indented JSON without HTML escaping, one key per line, so
 // the zsh hook can read index.json without jq.
-func writeJSON(path string, v any) error {
+func WriteJSON(path string, v any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -204,15 +204,8 @@ func HashInputs(cfg *config.Config) ([]string, error) {
 	for _, p := range cfg.OnCreateCommand.Parallel {
 		collect(p.Command)
 	}
-	for _, tok := range tokens {
-		tok = strings.Trim(tok, `"'`)
-		if tok == "" || filepath.IsAbs(tok) {
-			continue
-		}
-		p := filepath.Join(cfg.WorkspaceFolder, tok)
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-			add(p)
-		}
+	for _, p := range ReferencedFiles(cfg.WorkspaceFolder, tokens) {
+		add(p)
 	}
 	out := make([]string, 0, len(seen))
 	for p := range seen {
@@ -220,6 +213,23 @@ func HashInputs(cfg *config.Config) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// ReferencedFiles returns the existing regular files that repo-relative
+// command tokens name.
+func ReferencedFiles(workspace string, tokens []string) []string {
+	var out []string
+	for _, tok := range tokens {
+		tok = strings.Trim(tok, `"'`)
+		if tok == "" || filepath.IsAbs(tok) {
+			continue
+		}
+		p := filepath.Join(workspace, tok)
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Hash returns the config hash.

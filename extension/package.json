@@ -44,6 +44,14 @@
       {
         "command": "devcontainerOrbstack.shell",
         "title": "devcontainer-orbstack: Open shell in machine"
+      },
+      {
+        "command": "devcontainerOrbstack.switchMode",
+        "title": "devcontainer-orbstack: Switch between isolated and normal machine"
+      },
+      {
+        "command": "devcontainerOrbstack.openRemote",
+        "title": "devcontainer-orbstack: Open in machine over Remote-SSH"
       }
     ]
   }

@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -174,5 +175,35 @@ func TestResolve(t *testing.T) {
 	}
 	if _, _, err := Resolve(context.Background(), fetcher, t.TempDir(), configDir, []config.Feature{{ID: "https://example.com/f.tgz"}}); err == nil {
 		t.Error("tarball URLs should be rejected")
+	}
+}
+
+func TestInstallScriptUnpacksTar(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out")
+	for name, body := range map[string]string{
+		"devcontainer-features.env": "GREETING='a b'\n",
+		"install.sh":                "#!/bin/sh\necho \"$GREETING $(cat sub/data) $(cat)\" > '" + out + "'\n",
+		"sub/data":                  "nested",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var archive bytes.Buffer
+	if err := Tar(dir, &archive); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", InstallScript)
+	cmd.Stdin = &archive
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, msg)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "a b nested \n" {
+		t.Errorf("install.sh wrote %q", got)
 	}
 }

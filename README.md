@@ -32,6 +32,8 @@ devcontainer-orbstack down            # delete the machine, keep the base clone
 devcontainer-orbstack down --purge    # also delete the base clone and cached state
 devcontainer-orbstack rebuild         # recreate the machine from the base clone
 devcontainer-orbstack rebuild --no-cache
+devcontainer-orbstack up --isolated   # use a machine that only sees the repo
+devcontainer-orbstack open --remote   # open the repo over Remote-SSH
 devcontainer-orbstack shell-hook --install  # set up shims for terminals and agents outside the editor
 devcontainer-orbstack install-extension     # make repos work when opened normally in VS Code-family editors
 ```
@@ -96,6 +98,33 @@ Features can be OCI references (credentials come from your Docker config) or loc
 | `forwardEnv` | macOS environment variables passed into the machine whenever a shim runs, e.g. tokens. They are never written to disk, and can't also be set in `containerEnv` or `remoteEnv`. |
 | `tasks` | VS Code task objects added to the generated workspace. |
 | `editor` | Default editor for `open`. |
+| `isolated` | Use an [isolated machine](#isolated-machines) by default. |
+| `mounts` | Extra folders to share with an isolated machine, as `SOURCE[:DEST]`. `SOURCE` can start with `~/`. |
+| `isolateNetwork` | Block an isolated machine from your other machines and containers. Default: `true`. |
+| `forwardSSHAgent` | Let an isolated machine use your SSH agent. Default: `false`. |
+
+## Isolated machines
+
+A normal machine sees your whole macOS home folder. An isolated machine only sees the repo and the folders in `customizations.orbstack.mounts`, and can't run `mac` commands. Use one to contain agents or code you don't trust.
+
+Turn it on for a repo with `"isolated": true` in `customizations.orbstack`, or for yourself with `up --isolated`. Your choice is remembered outside the repo, so editing the config can't turn isolation off; only `--isolated=false` does. It's kept by `down --purge`.
+
+To switch a repo that already has a machine, run `devcontainer-orbstack rebuild --isolated` or `rebuild --isolated=false`. Switching always builds from scratch, so nothing copied from your home folder carries over.
+
+### Approval
+
+Code in the machine can edit the repo's config, so `up`, `open`, `rebuild` and `exec` ask before using settings that reach macOS: `initializeCommand` and the files it names, `mounts`, `forwardEnv`, `${localEnv:NAME}`, the SSH agent, network access, `noShims`, `tasks` and editor extensions. They ask again only when those settings change, and fail if there's no terminal to ask on.
+
+`up` also asks before adding shims for commands it hasn't seen before. Approved shims stay even if the command is deleted in the machine, so it can't quietly run on macOS instead.
+
+### Limits
+
+- Editor extensions still run on macOS. `devcontainer-orbstack open --remote` opens the repo over Remote-SSH instead, so they run in the machine. Shims, `tasks` and `forwardEnv` don't apply in that window.
+- Anything on macOS that uses the repo can run code from it: git hooks, editor tasks and commands without a shim. Run git in the machine if you don't trust the code.
+- An approved `initializeCommand` can call other files, which can change without a new prompt.
+- Shared folders can't be nested inside each other, or overlap another isolated repo's. A worktree inside an isolated repo uses that repo's machine. For one outside it, add the main checkout's `.git` folder to `mounts` so git works.
+- `DCO_HOST_HOME` is still set, but only shared folders exist under it.
+- Don't rely on `isolateNetwork`. It turns on OrbStack's network isolation, but in testing with OrbStack 2.2.5 a machine with it on could still reach another machine's ports.
 
 ## How it works
 
@@ -126,6 +155,7 @@ Run `devcontainer-orbstack install-extension` once. It installs a small companio
 - Other terminals and tasks get the shims first on `PATH`, re-applied after shell startup so macOS's `path_helper` doesn't undo it.
 - The status bar shows the machine name; click it for a shell in the machine.
 - It turns off the Dev Containers "Reopen in Container" prompt (`dev.containers.showReopenInContainerPrompt`) for the repo, which would otherwise offer its Docker `devcontainer.json`. The setting goes in the folder's `.vscode/settings.json`: silently if git ignores that file, after asking once if it doesn't. The prompt may still show the first time a repo opens, because both extensions start together.
+- For an isolated machine, the status bar says so. "devcontainer-orbstack: Switch between isolated and normal machine" rebuilds it in the other mode, and "devcontainer-orbstack: Open in machine over Remote-SSH" runs `open --remote`.
 - If the repo has `.devcontainer/orbstack/orbstack.json` but no machine yet, the status bar offers to start one. When the machine appears or goes away, the extension offers to reload the window.
 
 The extension starts as early as the editor allows, before other extensions' language servers normally start. If a language server still ran on macOS (for example after installing the extension into an open window), reload the window.

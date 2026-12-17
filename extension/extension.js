@@ -17,8 +17,9 @@ const MUTATOR = { applyAtProcessCreation: true, applyAtShellIntegration: true };
  */
 function activate(context) {
   const root = lib.cacheRoot(process.env, os.homedir());
-  const folders = () => (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+  const folders = () => lib.localFolders(vscode.workspace.workspaceFolders);
   const found = lib.findMachine(root, folders());
+  const isolated = Boolean(found) && lib.isIsolated(root, found.workspace);
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   context.subscriptions.push(status);
@@ -31,8 +32,10 @@ function activate(context) {
     env.prepend('PATH', found.bin + path.delimiter, MUTATOR);
     env.replace('DCO_SHIMS', found.bin, MUTATOR);
     env.description = `Commands run in OrbStack machine ${found.machine}`;
-    status.text = `$(vm) ${found.machine}`;
-    status.tooltip = `Terminals, tasks and language servers run in OrbStack machine ${found.machine}`;
+    status.text = isolated ? `$(shield) ${found.machine} (isolated)` : `$(vm) ${found.machine}`;
+    status.tooltip = isolated
+      ? `Commands run in isolated OrbStack machine ${found.machine}. Extensions still run on macOS; open the repo over Remote-SSH to run them in the machine.`
+      : `Terminals, tasks and language servers run in OrbStack machine ${found.machine}`;
     status.command = 'devcontainerOrbstack.shell';
     status.show();
   } else if (lib.findUnsetFolder(folders())) {
@@ -48,11 +51,45 @@ function activate(context) {
     term.show();
     term.sendText(['devcontainer-orbstack', ...args].join(' '));
   };
+  // The default terminal may be a shell in the machine, which doesn't have
+  // devcontainer-orbstack, so these commands name a macOS shell.
+  const runOnMac = (name, args) => {
+    if (!found) {
+      vscode.window.showInformationMessage('This window has no OrbStack machine. Open the repo from your Mac and start one first.');
+      return;
+    }
+    const term = vscode.window.createTerminal({
+      name,
+      cwd: found.workspace,
+      shellPath: process.env.SHELL || '/bin/zsh',
+      shellArgs: ['-l'],
+    });
+    term.show();
+    term.sendText(['devcontainer-orbstack', ...args, '--workspace', lib.quote(found.workspace)].join(' '));
+  };
+  const switchMode = async () => {
+    const choice = !found || (await vscode.window.showWarningMessage(
+      isolated
+        ? `Rebuild ${found.machine} as a normal machine that can see your home folder?`
+        : `Rebuild ${found.machine} as an isolated machine that only sees this repo?`,
+      { modal: true, detail: 'This deletes the machine and everything in it outside the repo, then creates it from scratch.' },
+      'Rebuild',
+    ));
+    if (choice) {
+      runOnMac('devcontainer-orbstack rebuild', ['rebuild', `--isolated=${!isolated}`]);
+    }
+  };
+  const openRemote = () => {
+    const editor = lib.editorName(vscode.env.uriScheme);
+    runOnMac('devcontainer-orbstack open', ['open', '--remote', ...(editor ? ['--editor', editor] : [])]);
+  };
   context.subscriptions.push(
     vscode.commands.registerCommand('devcontainerOrbstack.up', () => runInTerminal('devcontainer-orbstack up', ['up'])),
     vscode.commands.registerCommand('devcontainerOrbstack.shell', () => {
       vscode.window.createTerminal(machineProfile(found).options).show();
     }),
+    vscode.commands.registerCommand('devcontainerOrbstack.switchMode', switchMode),
+    vscode.commands.registerCommand('devcontainerOrbstack.openRemote', openRemote),
     vscode.commands.registerCommand('devcontainerOrbstack.useMachineTerminal', () => setDefaultTerminal()),
     vscode.window.registerTerminalProfileProvider(PROFILE_ID, {
       provideTerminalProfile: () => machineProfile(found),
@@ -83,6 +120,10 @@ function machineProfile(found) {
       cwd: found.folder,
       iconPath: new vscode.ThemeIcon('vm'),
     });
+  }
+  if (vscode.env.remoteName) {
+    // This Mac's shell may not exist there, so use the window's default.
+    return new vscode.TerminalProfile({});
   }
   return new vscode.TerminalProfile({
     shellPath: process.env.SHELL || '/bin/zsh',

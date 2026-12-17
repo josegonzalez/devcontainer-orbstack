@@ -20,6 +20,8 @@ var never = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "fish": true, "ksh": true, "csh": true, "tcsh": true,
 	"orb": true, "orbctl": true, "mac": true, "macctl": true,
 	OrbSh: true,
+	// A machine must not be able to stand in for the tool that isolates it.
+	"devcontainer-orbstack": true,
 }
 
 // Skipped reports whether a command must never be shimmed.
@@ -76,6 +78,9 @@ type Target struct {
 	Machine    string
 	User       string
 	ForwardEnv []string
+	// Folders are the folders an isolated machine sees at their macOS paths.
+	// It's empty for a normal machine, which sees the whole home folder.
+	Folders []string
 }
 
 func (t Target) header(what string) string {
@@ -85,6 +90,14 @@ func (t Target) header(what string) string {
 	if len(t.ForwardEnv) > 0 {
 		fmt.Fprintf(&b, "export ORBENV=%s\n", Quote(strings.Join(t.ForwardEnv, ":")))
 	}
+	if len(t.Folders) > 0 {
+		// orb runs commands in / when the machine can't see the -w directory.
+		b.WriteString("dir=$(pwd -P)\ncase \"$dir/\" in\n")
+		for _, f := range t.Folders {
+			b.WriteString("  " + Quote(f+"/") + "*) ;;\n")
+		}
+		fmt.Fprintf(&b, "  *) echo \"devcontainer-orbstack: $dir isn't shared with isolated machine %s\" >&2; exit 126 ;;\nesac\n", t.Machine)
+	}
 	return b.String()
 }
 
@@ -92,6 +105,9 @@ func (t Target) orbPrefix() string {
 	s := "exec orb -m " + Quote(t.Machine)
 	if t.User != "" {
 		s += " -u " + Quote(t.User)
+	}
+	if len(t.Folders) > 0 {
+		return s + ` -w "$dir"`
 	}
 	return s + ` -w "$PWD"`
 }

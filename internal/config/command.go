@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -59,6 +60,36 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	}
 	*c = out
 	return nil
+}
+
+// MarshalJSON writes the form UnmarshalJSON read.
+func (c Command) MarshalJSON() ([]byte, error) {
+	if len(c.Parallel) == 0 {
+		if c.Args != nil {
+			return json.Marshal(c.Args)
+		}
+		return json.Marshal(c.Shell)
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, p := range c.Parallel {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		k, err := json.Marshal(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		v, err := json.Marshal(p.Command)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(k)
+		buf.WriteByte(':')
+		buf.Write(v)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 // Map applies fn to every string in the command.

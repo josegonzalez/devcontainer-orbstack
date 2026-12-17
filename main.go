@@ -38,7 +38,11 @@ Flags (all commands except shell-hook):
   --config PATH       devcontainer.json to use
 
 Command flags:
+  up, open, rebuild --isolated[=false]
+                      Use a machine that only sees the repo, or go back to a
+                      normal one. Remembered for the workspace
   open --editor code|cursor|windsurf|codium|zed
+  open --remote       Open over Remote-SSH, so extensions run in the machine
   down --purge        Also delete the base clone and cached state
   rebuild --no-cache  Recreate from scratch instead of the base clone
 `
@@ -97,6 +101,8 @@ func run(ctx context.Context, args []string) error {
 	editorName := fs.String("editor", "", "editor to open")
 	purge := fs.Bool("purge", false, "also delete the base clone and state")
 	noCache := fs.Bool("no-cache", false, "recreate from scratch")
+	remote := fs.Bool("remote", false, "open over Remote-SSH")
+	isolated := fs.Bool("isolated", false, "use an isolated machine")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -107,15 +113,23 @@ func run(ctx context.Context, args []string) error {
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", cmd)
 	}
+	isolatedSet := false
+	fs.Visit(func(f *flag.Flag) { isolatedSet = isolatedSet || f.Name == "isolated" })
+	if isolatedSet && cmd != "up" && cmd != "open" && cmd != "rebuild" {
+		return fmt.Errorf("--isolated only applies to up, open and rebuild, not %s", cmd)
+	}
 	ws, err := r.Load(*workspace, *configPath)
 	if err != nil {
 		return err
+	}
+	if isolatedSet {
+		ws.IsolatedFlag = isolated
 	}
 	switch cmd {
 	case "up":
 		return r.Up(ctx, ws)
 	case "open":
-		return r.Open(ctx, ws, *editorName)
+		return r.Open(ctx, ws, *editorName, *remote)
 	case "exec":
 		return r.Exec(ctx, ws, fs.Args())
 	case "stop":
