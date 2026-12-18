@@ -1,6 +1,6 @@
 module github.com/josegonzalez/devcontainer-orbstack
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/opencontainers/image-spec v1.1.1
