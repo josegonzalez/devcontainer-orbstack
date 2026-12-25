@@ -160,6 +160,23 @@ func (ws *Workspace) isolationSettings() *orb.Isolation {
 	return i
 }
 
+// warnNetworkIsolation warns when the machine asks for network isolation that
+// the installed OrbStack is too old to enforce.
+func (r *Runner) warnNetworkIsolation(ctx context.Context, ws *Workspace) {
+	if !ws.Isolated || !ws.Config.Customizations.Orbstack.BlocksNetwork() {
+		return
+	}
+	v, err := r.Orb.Version(ctx)
+	if err != nil {
+		r.logf("warning: couldn't check that this OrbStack version supports isolateNetwork: %v", err)
+		return
+	}
+	if v.Less(orb.NetworkIsolationVersion) {
+		r.logf("warning: isolateNetwork needs OrbStack %s or later, and this is %s; %s may still reach your other machines until you upgrade",
+			orb.NetworkIsolationVersion, v, ws.Machine)
+	}
+}
+
 // checkIsolated fails unless OrbStack reports the new machine as isolated.
 func (r *Runner) checkIsolated(ctx context.Context, ws *Workspace) error {
 	if !ws.Isolated {

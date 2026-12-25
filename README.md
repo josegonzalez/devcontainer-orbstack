@@ -100,7 +100,7 @@ Features can be OCI references (credentials come from your Docker config) or loc
 | `editor` | Default editor for `open`. |
 | `isolated` | Use an [isolated machine](#isolated-machines) by default. |
 | `mounts` | Extra folders to share with an isolated machine, as `SOURCE[:DEST]`. `SOURCE` can start with `~/`. |
-| `isolateNetwork` | Block an isolated machine from your other machines and containers. Default: `true`. |
+| `isolateNetwork` | Block an isolated machine from your other machines and from macOS over the network. Needs OrbStack 2.3.0 or later, and doesn't fully block containers; see [Limits](#limits). Default: `true`. |
 | `forwardSSHAgent` | Let an isolated machine use your SSH agent. Default: `false`. |
 
 ## Isolated machines
@@ -124,7 +124,8 @@ Code in the machine can edit the repo's config, so `up`, `open`, `rebuild` and `
 - An approved `initializeCommand` can call other files, which can change without a new prompt.
 - Shared folders can't be nested inside each other, or overlap another isolated repo's. A worktree inside an isolated repo uses that repo's machine. For one outside it, add the main checkout's `.git` folder to `mounts` so git works.
 - `DCO_HOST_HOME` is still set, but only shared folders exist under it.
-- Don't rely on `isolateNetwork`. It turns on OrbStack's network isolation, but in testing with OrbStack 2.2.5 a machine with it on could still reach another machine's ports.
+- `isolateNetwork` needs OrbStack 2.3.0 or later. In testing with OrbStack 2.2.5 a machine with it on could still reach another machine's ports, so `up` warns on older versions.
+- `isolateNetwork` doesn't fully block Docker containers. In testing with OrbStack 2.3.1, a machine with it on couldn't reach other machines, macOS, published container ports or `.orb.local` names, but could still reach a container directly by its IP address. The internet stays reachable.
 
 ## How it works
 

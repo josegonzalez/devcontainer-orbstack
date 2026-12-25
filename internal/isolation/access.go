@@ -145,7 +145,7 @@ func (a *Access) Summary() []string {
 		out = append(out, "use your SSH agent")
 	}
 	if a.OtherMachines {
-		out = append(out, "reach your other OrbStack machines and containers")
+		out = append(out, "reach macOS and your other OrbStack machines and containers over the network")
 	}
 	add("run these commands on macOS (noShims)", a.NoShims...)
 	for _, t := range a.Tasks {
