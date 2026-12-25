@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestParseVersion(t *testing.T) {
+	v, err := ParseVersion("Version: 2.3.1 (2030100)\nCommit: 78c3420 (v2.3.1)\n")
+	if err != nil || v != (Version{2, 3, 1}) {
+		t.Fatalf("ParseVersion = %v, %v", v, err)
+	}
+	if v.Less(NetworkIsolationVersion) || !(Version{2, 2, 5}).Less(NetworkIsolationVersion) || !(Version{2, 2, 10}).Less(v) {
+		t.Error("versions should compare by major, minor, then patch")
+	}
+	if _, err := ParseVersion("orb: command not found"); err == nil {
+		t.Error("output without a version should fail")
+	}
+}
+
 func TestCreateArgs(t *testing.T) {
 	normal := CreateArgs("m", CreateOptions{Distro: "ubuntu:noble", Memory: "4G"})
 	if got := strings.Join(normal, " "); got != "create --memory 4G ubuntu:noble m" {

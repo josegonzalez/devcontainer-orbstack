@@ -18,6 +18,7 @@ import (
 const fakeOrb = `#!/bin/bash
 echo "$*" >> "$FAKE/log"
 case "$1" in
+version) echo "Version: ${FAKE_VERSION:-2.3.1} (0)" ;;
 info)
   [ -f "$FAKE/m/$2" ] || { echo "machine not found" >&2; exit 1; }
   echo "{\"record\": {\"state\": \"running\", \"config\": {\"isolated\": $(cat "$FAKE/m/$2")}}}" ;;
@@ -181,6 +182,29 @@ func TestIsolatedCreateAndClone(t *testing.T) {
 	set, start := strings.Index(log, mounts), strings.Index(log, "start "+ws.Machine)
 	if set < 0 || start < set {
 		t.Errorf("a clone's mounts should be set before it starts:\n%s", log)
+	}
+}
+
+func TestOldOrbStackWarnsAboutNetworkIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, orbstack string
+		want                    bool
+	}{
+		{"old", "2.2.5", `, "isolated": true`, true},
+		{"new", "2.3.0", `, "isolated": true`, false},
+		{"old without isolateNetwork", "2.2.5", `, "isolated": true, "isolateNetwork": false`, false},
+		{"old normal machine", "2.2.5", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.orbstack)
+			t.Setenv("FAKE_VERSION", tc.version)
+			var stderr strings.Builder
+			h.Stderr = &stderr
+			h.must(h.Up(context.Background(), h.load()))
+			if got := strings.Contains(stderr.String(), "isolateNetwork needs OrbStack 2.3.0"); got != tc.want {
+				t.Errorf("warned = %t, want %t:\n%s", got, tc.want, stderr.String())
+			}
+		})
 	}
 }
 

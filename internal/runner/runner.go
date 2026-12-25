@@ -101,6 +101,7 @@ func (r *Runner) Up(ctx context.Context, ws *Workspace) error {
 	if err := r.prepare(ctx, ws, false); err != nil {
 		return err
 	}
+	r.warnNetworkIsolation(ctx, ws)
 	cfg := ws.Config
 	if !cfg.InitializeCommand.IsEmpty() {
 		r.logf("Running initializeCommand on macOS")

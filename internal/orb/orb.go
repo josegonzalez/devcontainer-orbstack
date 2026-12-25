@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -64,6 +66,46 @@ func (c *Client) Info(ctx context.Context, name string) (*Info, error) {
 		return nil, fmt.Errorf("orb info %s: %w", name, err)
 	}
 	return &info, nil
+}
+
+// Version is an OrbStack version as major, minor, patch.
+type Version [3]int
+
+// NetworkIsolationVersion is the first OrbStack version whose network
+// isolation blocks other machines and macOS.
+var NetworkIsolationVersion = Version{2, 3, 0}
+
+// Less reports whether v is older than o.
+func (v Version) Less(o Version) bool { return slices.Compare(v[:], o[:]) < 0 }
+
+func (v Version) String() string { return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]) }
+
+var versionRe = regexp.MustCompile(`(?m)^Version: (\d+)\.(\d+)\.(\d+)`)
+
+// ParseVersion reads the version from `orb version` output.
+func ParseVersion(out string) (Version, error) {
+	m := versionRe.FindStringSubmatch(out)
+	if m == nil {
+		return Version{}, fmt.Errorf("no version in %q", strings.TrimSpace(out))
+	}
+	var v Version
+	for i := range v {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return Version{}, err
+		}
+		v[i] = n
+	}
+	return v, nil
+}
+
+// Version returns the installed OrbStack version.
+func (c *Client) Version(ctx context.Context) (Version, error) {
+	out, err := exec.CommandContext(ctx, c.Bin, "version").Output()
+	if err != nil {
+		return Version{}, fmt.Errorf("orb version: %w", err)
+	}
+	return ParseVersion(string(out))
 }
 
 // CreateOptions are the machine settings passed to `orb create`.
