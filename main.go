@@ -33,7 +33,7 @@ Commands:
                       (--install adds it to ~/.zshenv and ~/.zprofile)
   version             Print the version
 
-Flags (all commands except shell-hook):
+Flags (up, open, exec, stop, down, rebuild):
   --workspace DIR     Workspace folder (default: current directory)
   --config PATH       devcontainer.json to use
 

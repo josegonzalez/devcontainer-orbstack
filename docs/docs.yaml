@@ -1,0 +1,10 @@
+docs:
+  - getting-started.md
+  - command-reference.md
+  - configuration.md
+  - lifecycle.md
+  - editors.md
+  - terminals-and-agents.md
+  - isolated-machines.md
+  - networking-and-files.md
+  - development.md
